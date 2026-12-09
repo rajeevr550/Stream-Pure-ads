@@ -26,9 +26,15 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
@@ -60,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.StreamCategory
 import com.example.data.StreamEntity
+import com.example.ui.components.ShimmerFeedCardSkeleton
 import com.example.ui.components.StreamFeedCard
 import com.example.ui.components.StreamPureBrandLogo
 import com.example.ui.components.formatCountdown
@@ -220,45 +227,63 @@ fun HomeFeedScreen(
                 }
             ),
             singleLine = true,
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(28.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
             )
         )
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Unified Category Chips Row
+        // Modern Icon Category Pills Row
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(StreamCategory.entries, key = { it.name }) { category ->
                 val selected = category == uiState.selectedCategory
+                val categoryIcon = when (category) {
+                    StreamCategory.ALL -> Icons.Rounded.AutoAwesome
+                    StreamCategory.TRENDING -> Icons.Rounded.LocalFireDepartment
+                    StreamCategory.MUSIC -> Icons.Rounded.MusicNote
+                    StreamCategory.LOFI -> Icons.Rounded.GraphicEq
+                    StreamCategory.TECH -> Icons.Rounded.Memory
+                    StreamCategory.PODCASTS -> Icons.Rounded.Mic
+                    StreamCategory.AD_FREE_AUDIO -> Icons.Rounded.Headphones
+                }
                 FilterChip(
                     selected = selected,
                     onClick = { onSelectCategory(category) },
                     modifier = Modifier.testTag("category_chip_${category.name.lowercase()}"),
+                    leadingIcon = {
+                        Icon(
+                            imageVector = categoryIcon,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
                     label = {
                         Text(
                             text = category.label,
                             style = MaterialTheme.typography.labelLarge
                         )
                     },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(20.dp),
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.primary,
                         selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
                         containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        iconColor = MaterialTheme.colorScheme.onSurfaceVariant
                     ),
                     border = FilterChipDefaults.filterChipBorder(
                         enabled = true,
                         selected = selected,
-                        borderColor = MaterialTheme.colorScheme.outlineVariant,
+                        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
                         selectedBorderColor = MaterialTheme.colorScheme.primary
                     )
                 )
@@ -287,24 +312,20 @@ fun HomeFeedScreen(
             }
 
             if (ytState.isLoading && uiState.unifiedFeedStreams.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 6.dp,
+                        bottom = 24.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                        Text(
-                            text = if (uiState.searchQuery.isNotBlank()) {
-                                "Searching \"${uiState.searchQuery}\"…"
-                            } else {
-                                "Loading StreamPure feed…"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    items(4) {
+                        ShimmerFeedCardSkeleton()
                     }
                 }
             } else if (uiState.unifiedFeedStreams.isEmpty()) {

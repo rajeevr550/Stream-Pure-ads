@@ -405,7 +405,7 @@ class StreamPureViewModel(application: Application) : AndroidViewModel(applicati
 
     // --- Unified Native YouTube Live Search & Category Feed ---
 
-    fun refreshYouTubeFeed() {
+    fun refreshYouTubeFeed(forceRefresh: Boolean = false) {
         val query = _searchQuery.value.trim()
         val category = _selectedCategory.value
         if (category == StreamCategory.AD_FREE_AUDIO && query.isEmpty()) {
@@ -416,9 +416,9 @@ class StreamPureViewModel(application: Application) : AndroidViewModel(applicati
         youTubeFetchJob = viewModelScope.launch {
             _youTubeState.update { it.copy(isLoading = true, errorMessage = null) }
             val result = if (query.isNotEmpty()) {
-                youTubeRepository.searchYouTube(query, category)
+                youTubeRepository.searchYouTube(query, category, forceRefresh = forceRefresh)
             } else {
-                youTubeRepository.fetchCategoryFeed(category)
+                youTubeRepository.fetchCategoryFeed(category, forceRefresh = forceRefresh)
             }
             when (result) {
                 is YouTubeFeedResult.Success -> {
@@ -760,13 +760,13 @@ class StreamPureViewModel(application: Application) : AndroidViewModel(applicati
         _searchQuery.value = query
         youTubeFetchJob?.cancel()
         youTubeFetchJob = viewModelScope.launch {
-            delay(480L)
-            refreshYouTubeFeed()
+            delay(320L)
+            refreshYouTubeFeed(forceRefresh = false)
         }
     }
 
     fun submitSearch() {
-        refreshYouTubeFeed()
+        refreshYouTubeFeed(forceRefresh = true)
     }
 
     fun selectCategory(category: StreamCategory) {

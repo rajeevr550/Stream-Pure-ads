@@ -9,12 +9,14 @@ import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
@@ -22,6 +24,11 @@ sealed class YouTubeFeedResult {
     data class Success(val videos: List<StreamEntity>) : YouTubeFeedResult()
     data class Error(val message: String) : YouTubeFeedResult()
 }
+
+private data class CachedFeed(
+    val videos: List<StreamEntity>,
+    val cachedAtMs: Long
+)
 
 class YouTubeRepository {
 
@@ -31,10 +38,30 @@ class YouTubeRepository {
 
     // Intentionally omit HTTP URL/body logging so API keys are never written to Logcat.
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
         .followRedirects(true)
         .build()
+
+    private val feedCache = ConcurrentHashMap<String, CachedFeed>()
+    private val cacheTtlMs = 5L * 60L * 1000L
+
+    private fun readFreshCache(key: String): List<StreamEntity>? {
+        val entry = feedCache[key] ?: return null
+        return if (System.currentTimeMillis() - entry.cachedAtMs <= cacheTtlMs) {
+            entry.videos
+        } else {
+            feedCache.remove(key)
+            null
+        }
+    }
+
+    private fun writeCache(key: String, videos: List<StreamEntity>) {
+        if (videos.isNotEmpty()) {
+            feedCache[key] = CachedFeed(videos, System.currentTimeMillis())
+        }
+    }
 
     private val dataApi: YouTubeDataApiService = Retrofit.Builder()
         .baseUrl("https://www.googleapis.com/")
@@ -55,10 +82,21 @@ class YouTubeRepository {
         return key.isNotEmpty() && key != "MY_YOUTUBE_API_KEY"
     }
 
-    suspend fun fetchCategoryFeed(category: StreamCategory): YouTubeFeedResult {
+    suspend fun fetchCategoryFeed(
+        category: StreamCategory,
+        forceRefresh: Boolean = false
+    ): YouTubeFeedResult {
+        if (category == StreamCategory.AD_FREE_AUDIO) {
+            return YouTubeFeedResult.Success(emptyList())
+        }
+        val cacheKey = "cat:${category.name}"
+        if (!forceRefresh) {
+            readFreshCache(cacheKey)?.let { return YouTubeFeedResult.Success(it) }
+        }
         if (isApiKeyConfigured()) {
             val apiResult = fetchCategoryViaDataApi(category)
             if (apiResult is YouTubeFeedResult.Success && apiResult.videos.isNotEmpty()) {
+                writeCache(cacheKey, apiResult.videos)
                 return apiResult
             }
         }
@@ -70,23 +108,37 @@ class YouTubeRepository {
             StreamCategory.PODCASTS -> "popular podcast full episode"
             StreamCategory.AD_FREE_AUDIO -> return YouTubeFeedResult.Success(emptyList())
         }
-        return fetchPublicYouTubeSearch(query, category)
+        val result = fetchPublicYouTubeSearch(query, category)
+        if (result is YouTubeFeedResult.Success) {
+            writeCache(cacheKey, result.videos)
+        }
+        return result
     }
 
     suspend fun searchYouTube(
         query: String,
-        category: StreamCategory = StreamCategory.ALL
+        category: StreamCategory = StreamCategory.ALL,
+        forceRefresh: Boolean = false
     ): YouTubeFeedResult {
         val cleanQuery = query.trim()
-        if (cleanQuery.isEmpty()) return fetchCategoryFeed(category)
+        if (cleanQuery.isEmpty()) return fetchCategoryFeed(category, forceRefresh)
 
+        val cacheKey = "q:${cleanQuery.lowercase()}:${category.name}"
+        if (!forceRefresh) {
+            readFreshCache(cacheKey)?.let { return YouTubeFeedResult.Success(it) }
+        }
         if (isApiKeyConfigured()) {
             val apiResult = searchViaDataApi(cleanQuery, category)
             if (apiResult is YouTubeFeedResult.Success && apiResult.videos.isNotEmpty()) {
+                writeCache(cacheKey, apiResult.videos)
                 return apiResult
             }
         }
-        return fetchPublicYouTubeSearch(cleanQuery, category)
+        val result = fetchPublicYouTubeSearch(cleanQuery, category)
+        if (result is YouTubeFeedResult.Success) {
+            writeCache(cacheKey, result.videos)
+        }
+        return result
     }
 
     suspend fun resolveYouTubeLinkMetadata(rawUrl: String): Pair<String, String>? {

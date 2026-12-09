@@ -5,6 +5,8 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -257,13 +259,18 @@ fun StreamPureApp(
                                 .statusBarsPadding()
                         ) {
                             Box(modifier = Modifier.weight(1f)) {
-                                when (currentTab) {
-                                    StreamPureTab.HOME -> HomeFeedScreen(
-                                        uiState = uiState,
-                                        onSearchQueryChange = viewModel::setSearchQuery,
-                                        onSubmitSearch = viewModel::submitSearch,
-                                        onRefreshFeed = viewModel::refreshYouTubeFeed,
-                                        onSelectCategory = viewModel::selectCategory,
+                                Crossfade(
+                                    targetState = currentTab,
+                                    animationSpec = tween(durationMillis = 180),
+                                    label = "tab_crossfade"
+                                ) { activeTab ->
+                                    when (activeTab) {
+                                        StreamPureTab.HOME -> HomeFeedScreen(
+                                            uiState = uiState,
+                                            onSearchQueryChange = viewModel::setSearchQuery,
+                                            onSubmitSearch = viewModel::submitSearch,
+                                            onRefreshFeed = { viewModel.refreshYouTubeFeed(forceRefresh = true) },
+                                            onSelectCategory = viewModel::selectCategory,
                                         onPlayVideo = { stream ->
                                             viewModel.playStream(stream, forceAudioMode = false)
                                             isWatchPlayerExpanded = true
@@ -328,6 +335,7 @@ fun StreamPureApp(
                                         onToggleWatchHistory = viewModel::setWatchHistoryEnabled,
                                         onClearHistoryAndCache = viewModel::clearWatchHistoryAndCache
                                     )
+                                    }
                                 }
                             }
 
