@@ -1,0 +1,6 @@
+{
+  "name": "StreamPure",
+  "description": "Ad-free video and background music streaming player with HLS/MP4/MP3 playback, persistent mini-player, equalizer presets, sleep timer, and custom stream library.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
