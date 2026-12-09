@@ -1,6 +1,13 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -11,9 +18,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -31,10 +40,12 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
@@ -42,9 +53,9 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -55,13 +66,20 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.StreamCategory
@@ -77,6 +95,9 @@ fun HomeFeedScreen(
     uiState: StreamPureUiState,
     onSearchQueryChange: (String) -> Unit,
     onSubmitSearch: () -> Unit,
+    onSelectSuggestion: (String) -> Unit,
+    onFillSuggestion: (String) -> Unit,
+    onRemoveRecentSearch: (String) -> Unit,
     onRefreshFeed: () -> Unit,
     onSelectCategory: (StreamCategory) -> Unit,
     onPlayVideo: (StreamEntity) -> Unit,
@@ -87,7 +108,22 @@ fun HomeFeedScreen(
     modifier: Modifier = Modifier
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val ytState = uiState.youTubeState
+    var isSearchFocused by remember { mutableStateOf(false) }
+
+    val activeSuggestionList = if (uiState.searchQuery.isNotBlank()) {
+        uiState.searchSuggestions
+    } else {
+        uiState.recentSearches
+    }
+    val showSuggestionPanel = isSearchFocused && activeSuggestionList.isNotEmpty()
+
+    BackHandler(enabled = showSuggestionPanel) {
+        isSearchFocused = false
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         // Top Header: Brand + Add Link/Stream + Prominent Settings & Controls Gear
@@ -168,13 +204,19 @@ fun HomeFeedScreen(
             }
         }
 
-        // Unified Live Search Bar (searches YouTube + local streams natively inside this app)
+        // Unified Live Search Bar (with live YouTube autocomplete suggestions dropdown)
         OutlinedTextField(
             value = uiState.searchQuery,
-            onValueChange = onSearchQueryChange,
+            onValueChange = {
+                isSearchFocused = true
+                onSearchQueryChange(it)
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
+                .onFocusChanged { focusState ->
+                    isSearchFocused = focusState.isFocused
+                }
                 .testTag("home_search_input"),
             placeholder = {
                 Text(
@@ -206,6 +248,8 @@ fun HomeFeedScreen(
                     }
                     IconButton(
                         onClick = {
+                            isSearchFocused = false
+                            focusManager.clearFocus()
                             keyboardController?.hide()
                             onSubmitSearch()
                         },
@@ -222,6 +266,8 @@ fun HomeFeedScreen(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(
                 onSearch = {
+                    isSearchFocused = false
+                    focusManager.clearFocus()
                     keyboardController?.hide()
                     onSubmitSearch()
                 }
@@ -235,6 +281,94 @@ fun HomeFeedScreen(
                 unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
             )
         )
+
+        // Live Autocomplete Suggestion Dropdown Panel
+        AnimatedVisibility(
+            visible = showSuggestionPanel,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            val isRecentMode = uiState.searchQuery.isBlank()
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .testTag("search_suggestions_panel"),
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 310.dp)
+                ) {
+                    items(activeSuggestionList, key = { it }) { suggestion ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    isSearchFocused = false
+                                    focusManager.clearFocus()
+                                    keyboardController?.hide()
+                                    onSelectSuggestion(suggestion)
+                                }
+                                .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+                                .testTag("search_suggestion_row"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isRecentMode) Icons.Rounded.History else Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Text(
+                                text = suggestion,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isRecentMode) {
+                                IconButton(
+                                    onClick = { onRemoveRecentSearch(suggestion) }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Remove recent search",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } else {
+                                IconButton(
+                                    onClick = { onFillSuggestion(suggestion) }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.NorthWest,
+                                        contentDescription = "Fill into search",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (suggestion != activeSuggestionList.last()) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                thickness = 0.5.dp
+                            )
+                        }
+                    }
+                }
+            }
+        }
 
         Spacer(modifier = Modifier.height(10.dp))
 

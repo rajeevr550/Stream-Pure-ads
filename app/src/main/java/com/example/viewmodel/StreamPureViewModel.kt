@@ -77,6 +77,8 @@ data class StreamPureUiState(
     val youTubeState: YouTubeUiState = YouTubeUiState(),
     val settings: UserSettings = UserSettings(),
     val searchQuery: String = "",
+    val searchSuggestions: List<String> = emptyList(),
+    val recentSearches: List<String> = emptyList(),
     val selectedCategory: StreamCategory = StreamCategory.ALL,
     val playback: PlaybackUiState = PlaybackUiState(),
     val snackbarMessage: String? = null
@@ -114,6 +116,8 @@ class StreamPureViewModel(application: Application) : AndroidViewModel(applicati
     private val youTubeRepository = YouTubeRepository()
 
     private val _searchQuery = MutableStateFlow("")
+    private val _searchSuggestions = MutableStateFlow<List<String>>(emptyList())
+    private val _recentSearches = MutableStateFlow<List<String>>(emptyList())
     private val _selectedCategory = MutableStateFlow(StreamCategory.ALL)
     private val _playback = MutableStateFlow(PlaybackUiState())
     private val _youTubeState = MutableStateFlow(YouTubeUiState(isLoading = true))
@@ -133,6 +137,7 @@ class StreamPureViewModel(application: Application) : AndroidViewModel(applicati
     private var positionTickerJob: Job? = null
     private var sponsorNoticeJob: Job? = null
     private var youTubeFetchJob: Job? = null
+    private var suggestionFetchJob: Job? = null
     private var lastSkippedStreamId: String? = null
     private val artworkBytesCache = mutableMapOf<Int, ByteArray>()
 
@@ -151,25 +156,28 @@ class StreamPureViewModel(application: Application) : AndroidViewModel(applicati
         LocalStreamBundle(all, saved, liked, history)
     }
 
-    private val filterFlow = combine(
+    private val searchBundleFlow = combine(
         _searchQuery,
+        _searchSuggestions,
+        _recentSearches,
         _selectedCategory
-    ) { query, category ->
-        query to category
+    ) { query, suggestions, recent, category ->
+        SearchFilterBundle(query, suggestions, recent, category)
     }
 
     val uiState: StateFlow<StreamPureUiState> = combine(
         localDataFlow,
         settingsRepository.settingsFlow,
-        filterFlow,
+        searchBundleFlow,
         _playback,
         _youTubeState,
         _snackbarMessage
     ) { values ->
         val local = values[0] as LocalStreamBundle
         val settings = values[1] as UserSettings
-        @Suppress("UNCHECKED_CAST")
-        val (query, category) = values[2] as Pair<String, StreamCategory>
+        val searchBundle = values[2] as SearchFilterBundle
+        val query = searchBundle.query
+        val category = searchBundle.category
         val playback = values[3] as PlaybackUiState
         val ytState = values[4] as YouTubeUiState
         val snackbar = values[5] as String?
@@ -221,6 +229,8 @@ class StreamPureViewModel(application: Application) : AndroidViewModel(applicati
             youTubeState = ytState.copy(videos = syncedYtVideos),
             settings = settings,
             searchQuery = query,
+            searchSuggestions = searchBundle.suggestions,
+            recentSearches = searchBundle.recentSearches,
             selectedCategory = category,
             playback = playback,
             snackbarMessage = snackbar
@@ -754,10 +764,26 @@ class StreamPureViewModel(application: Application) : AndroidViewModel(applicati
         val directYtId = YouTubeUrlParser.extractVideoId(query)
         if (directYtId != null) {
             _searchQuery.value = ""
+            _searchSuggestions.value = emptyList()
             handleIncomingYouTubeText(query, sourceLabel = "Search Bar", isFromClipboard = false)
             return
         }
         _searchQuery.value = query
+
+        // Fast 150ms live YouTube autocomplete suggestions
+        suggestionFetchJob?.cancel()
+        if (query.trim().isEmpty()) {
+            _searchSuggestions.value = emptyList()
+        } else {
+            suggestionFetchJob = viewModelScope.launch {
+                delay(150L)
+                val live = youTubeRepository.fetchSearchSuggestions(query)
+                if (_searchQuery.value == query) {
+                    _searchSuggestions.value = live
+                }
+            }
+        }
+
         youTubeFetchJob?.cancel()
         youTubeFetchJob = viewModelScope.launch {
             delay(320L)
@@ -765,7 +791,40 @@ class StreamPureViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun selectSuggestion(suggestion: String) {
+        val clean = suggestion.trim()
+        if (clean.isEmpty()) return
+        suggestionFetchJob?.cancel()
+        _searchQuery.value = clean
+        _searchSuggestions.value = emptyList()
+        recordRecentSearch(clean)
+        refreshYouTubeFeed(forceRefresh = false)
+    }
+
+    fun fillSuggestionIntoSearch(suggestion: String) {
+        val clean = suggestion.trim()
+        if (clean.isEmpty()) return
+        setSearchQuery("$clean ")
+    }
+
+    fun removeRecentSearch(query: String) {
+        _recentSearches.update { list -> list.filterNot { it.equals(query, ignoreCase = true) } }
+    }
+
+    private fun recordRecentSearch(query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        _recentSearches.update { existing ->
+            (listOf(clean) + existing.filterNot { it.equals(clean, ignoreCase = true) }).take(6)
+        }
+    }
+
     fun submitSearch() {
+        val clean = _searchQuery.value.trim()
+        if (clean.isNotEmpty()) {
+            recordRecentSearch(clean)
+        }
+        _searchSuggestions.value = emptyList()
         refreshYouTubeFeed(forceRefresh = true)
     }
 
@@ -953,6 +1012,7 @@ class StreamPureViewModel(application: Application) : AndroidViewModel(applicati
         positionTickerJob?.cancel()
         sponsorNoticeJob?.cancel()
         youTubeFetchJob?.cancel()
+        suggestionFetchJob?.cancel()
         mediaController?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         super.onCleared()
@@ -964,4 +1024,11 @@ private data class LocalStreamBundle(
     val saved: List<StreamEntity>,
     val liked: List<StreamEntity>,
     val history: List<StreamEntity>
+)
+
+private data class SearchFilterBundle(
+    val query: String,
+    val suggestions: List<String>,
+    val recentSearches: List<String>,
+    val category: StreamCategory
 )

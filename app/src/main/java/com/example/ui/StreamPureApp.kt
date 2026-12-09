@@ -255,6 +255,9 @@ fun StreamPureApp(
                                             uiState = uiState,
                                             onSearchQueryChange = viewModel::setSearchQuery,
                                             onSubmitSearch = viewModel::submitSearch,
+                                            onSelectSuggestion = viewModel::selectSuggestion,
+                                            onFillSuggestion = viewModel::fillSuggestionIntoSearch,
+                                            onRemoveRecentSearch = viewModel::removeRecentSearch,
                                             onRefreshFeed = { viewModel.refreshYouTubeFeed(forceRefresh = true) },
                                             onSelectCategory = viewModel::selectCategory,
                                         onPlayVideo = { stream ->

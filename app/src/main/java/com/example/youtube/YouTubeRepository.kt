@@ -45,6 +45,7 @@ class YouTubeRepository {
         .build()
 
     private val feedCache = ConcurrentHashMap<String, CachedFeed>()
+    private val suggestionCache = ConcurrentHashMap<String, List<String>>()
     private val cacheTtlMs = 5L * 60L * 1000L
 
     private fun readFreshCache(key: String): List<StreamEntity>? {
@@ -440,6 +441,56 @@ class YouTubeRepository {
             introSkipStartSec = 0,
             introSkipEndSec = 0
         )
+    }
+
+    /**
+     * Fetches live YouTube autocomplete search suggestions in ~50ms with in-memory caching.
+     */
+    suspend fun fetchSearchSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return@withContext emptyList()
+        val cacheKey = clean.lowercase()
+        suggestionCache[cacheKey]?.let { return@withContext it }
+
+        runCatching {
+            val suggestUrl = Uri.Builder()
+                .scheme("https")
+                .authority("suggestqueries.google.com")
+                .appendPath("complete")
+                .appendPath("search")
+                .appendQueryParameter("client", "firefox")
+                .appendQueryParameter("ds", "yt")
+                .appendQueryParameter("q", clean)
+                .build()
+                .toString()
+
+            val request = Request.Builder()
+                .url(suggestUrl)
+                .header("Accept", "application/json")
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .build()
+
+            val body = httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@withContext emptyList()
+                response.body?.string().orEmpty()
+            }
+
+            val rootArray = JSONArray(body)
+            val suggestionsArray = rootArray.optJSONArray(1) ?: return@withContext emptyList()
+            val results = buildList {
+                for (i in 0 until suggestionsArray.length()) {
+                    val item = suggestionsArray.optString(i, "").trim()
+                    if (item.isNotEmpty() && !contains(item)) {
+                        add(item)
+                    }
+                    if (size >= 8) break
+                }
+            }
+            if (results.isNotEmpty()) {
+                suggestionCache[cacheKey] = results
+            }
+            results
+        }.getOrDefault(emptyList())
     }
 
     private fun friendlyError(ex: Throwable): String {
