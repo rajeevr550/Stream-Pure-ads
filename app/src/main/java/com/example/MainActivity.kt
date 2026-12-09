@@ -42,7 +42,8 @@ class MainActivity : ComponentActivity() {
                 isInPictureInPicture = isInPipMode,
                 onToggleFullscreen = { setFullscreenMode(!isFullscreen) },
                 onExitFullscreen = { setFullscreenMode(false) },
-                onEnterPip = { triggerPictureInPicture() }
+                onEnterPip = { triggerPictureInPicture() },
+                onAutoPipEligibleChanged = { eligible -> updateAutoPipParams(eligible) }
             )
         }
     }
@@ -113,12 +114,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun triggerPictureInPicture() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    private fun updateAutoPipParams(autoEnterEnabled: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val params = PictureInPictureParams.Builder()
                 .setAspectRatio(Rational(16, 9))
+                .setAutoEnterEnabled(autoEnterEnabled)
+                .setSeamlessResizeEnabled(true)
                 .build()
-            runCatching { enterPictureInPictureMode(params) }
+            runCatching { setPictureInPictureParams(params) }
+        }
+    }
+
+    private fun triggerPictureInPicture() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val builder = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(16, 9))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                builder.setAutoEnterEnabled(true).setSeamlessResizeEnabled(true)
+            }
+            runCatching { enterPictureInPictureMode(builder.build()) }
         } else {
             viewModel.showSnackbar("Picture-in-Picture requires Android 8.0 or higher")
         }
@@ -137,13 +151,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        val state = viewModel.uiState.value
-        val shouldAutoPip = state.playback.isPlaying &&
-            state.activeStream != null &&
-            !state.playback.isAudioMode &&
-            !state.settings.audioOnlyDataSaver
-        if (shouldAutoPip && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            triggerPictureInPicture()
+        if (Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.S) {
+            val state = viewModel.uiState.value
+            val active = state.activeStream
+            val shouldAutoPip = active != null &&
+                state.playback.isPlaying &&
+                (active.isYouTube || (!state.playback.isAudioMode && !state.settings.audioOnlyDataSaver))
+            if (shouldAutoPip) {
+                triggerPictureInPicture()
+            }
         }
     }
 

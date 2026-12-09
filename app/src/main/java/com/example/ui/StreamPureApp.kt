@@ -84,7 +84,8 @@ fun StreamPureApp(
     isInPictureInPicture: Boolean,
     onToggleFullscreen: () -> Unit,
     onExitFullscreen: () -> Unit,
-    onEnterPip: () -> Unit
+    onEnterPip: () -> Unit,
+    onAutoPipEligibleChanged: (Boolean) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val player by viewModel.playerFlow.collectAsStateWithLifecycle()
@@ -128,39 +129,24 @@ fun StreamPureApp(
         }
     }
 
-    StreamPureTheme(themeMode = uiState.settings.themeMode) {
-        // When in Android Picture-in-Picture, render WatchPlayerScreen edge-to-edge immediately
-        if (isInPictureInPicture && uiState.activeStream != null) {
-            WatchPlayerScreen(
-                uiState = uiState,
-                player = player,
-                isFullscreen = false,
-                isInPictureInPicture = true,
-                onCollapseToMiniPlayer = {},
-                onToggleFullscreen = {},
-                onEnterPip = {},
-                onTogglePlayPause = viewModel::togglePlayPause,
-                onSeekTo = viewModel::seekTo,
-                onSeekBy = viewModel::seekBy,
-                onSkipNext = viewModel::skipNext,
-                onSkipPrevious = viewModel::skipPrevious,
-                onToggleAudioMode = viewModel::toggleAudioMode,
-                onToggleMute = viewModel::toggleMute,
-                onSelectSpeed = viewModel::setPlaybackSpeed,
-                onToggleLoop = viewModel::toggleLoop,
-                onToggleLike = viewModel::toggleLike,
-                onToggleSave = viewModel::toggleSave,
-                onSelectUpNext = { viewModel.playStream(it, forceAudioMode = uiState.playback.isAudioMode) },
-                onOpenSettings = {}
-            )
-            return@StreamPureTheme
-        }
+    val isAutoPipEligible = uiState.activeStream != null &&
+        isWatchPlayerExpanded &&
+        uiState.playback.isPlaying &&
+        (uiState.activeStream?.isYouTube == true ||
+            (!uiState.playback.isAudioMode && !uiState.settings.audioOnlyDataSaver))
 
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val useNavigationRail = maxWidth >= 700.dp
-            val showMiniPlayer = uiState.activeStream != null &&
-                !isWatchPlayerExpanded &&
-                currentTab != StreamPureTab.MUSIC
+    LaunchedEffect(isAutoPipEligible) {
+        onAutoPipEligibleChanged(isAutoPipEligible)
+    }
+
+    StreamPureTheme(themeMode = uiState.settings.themeMode) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val useNavigationRail = maxWidth >= 700.dp
+                val showMiniPlayer = uiState.activeStream != null &&
+                    !isWatchPlayerExpanded &&
+                    !isInPictureInPicture &&
+                    currentTab != StreamPureTab.MUSIC
 
             Scaffold(
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -354,46 +340,49 @@ fun StreamPureApp(
                             }
                         }
 
-                        // Full Watch / Player Sheet Overlay
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = isWatchPlayerExpanded && uiState.activeStream != null,
-                            enter = slideInVertically { it / 3 } + fadeIn(),
-                            exit = slideOutVertically { it / 3 } + fadeOut()
-                        ) {
-                            WatchPlayerScreen(
-                                uiState = uiState,
-                                player = player,
-                                isFullscreen = isFullscreen,
-                                isInPictureInPicture = false,
-                                onCollapseToMiniPlayer = {
-                                    onExitFullscreen()
-                                    isWatchPlayerExpanded = false
-                                },
-                                onToggleFullscreen = onToggleFullscreen,
-                                onEnterPip = onEnterPip,
-                                onTogglePlayPause = viewModel::togglePlayPause,
-                                onSeekTo = viewModel::seekTo,
-                                onSeekBy = viewModel::seekBy,
-                                onSkipNext = viewModel::skipNext,
-                                onSkipPrevious = viewModel::skipPrevious,
-                                onToggleAudioMode = viewModel::toggleAudioMode,
-                                onToggleMute = viewModel::toggleMute,
-                                onSelectSpeed = viewModel::setPlaybackSpeed,
-                                onToggleLoop = viewModel::toggleLoop,
-                                onToggleLike = viewModel::toggleLike,
-                                onToggleSave = viewModel::toggleSave,
-                                onSelectUpNext = { stream ->
-                                    viewModel.playStream(stream, forceAudioMode = uiState.playback.isAudioMode)
-                                },
-                                onOpenSettings = {
-                                    onExitFullscreen()
-                                    isWatchPlayerExpanded = false
-                                    currentTab = StreamPureTab.SETTINGS
-                                }
-                            )
                         }
                     }
                 }
+            }
+
+            // Single persistent WatchPlayerScreen instance — stays alive across Normal, Fullscreen, and PiP
+            androidx.compose.animation.AnimatedVisibility(
+                visible = (isWatchPlayerExpanded || isInPictureInPicture) && uiState.activeStream != null,
+                enter = slideInVertically { it / 3 } + fadeIn(),
+                exit = slideOutVertically { it / 3 } + fadeOut(),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                WatchPlayerScreen(
+                    uiState = uiState,
+                    player = player,
+                    isFullscreen = isFullscreen,
+                    isInPictureInPicture = isInPictureInPicture,
+                    onCollapseToMiniPlayer = {
+                        onExitFullscreen()
+                        isWatchPlayerExpanded = false
+                    },
+                    onToggleFullscreen = onToggleFullscreen,
+                    onEnterPip = onEnterPip,
+                    onTogglePlayPause = viewModel::togglePlayPause,
+                    onSeekTo = viewModel::seekTo,
+                    onSeekBy = viewModel::seekBy,
+                    onSkipNext = viewModel::skipNext,
+                    onSkipPrevious = viewModel::skipPrevious,
+                    onToggleAudioMode = viewModel::toggleAudioMode,
+                    onToggleMute = viewModel::toggleMute,
+                    onSelectSpeed = viewModel::setPlaybackSpeed,
+                    onToggleLoop = viewModel::toggleLoop,
+                    onToggleLike = viewModel::toggleLike,
+                    onToggleSave = viewModel::toggleSave,
+                    onSelectUpNext = { stream ->
+                        viewModel.playStream(stream, forceAudioMode = uiState.playback.isAudioMode)
+                    },
+                    onOpenSettings = {
+                        onExitFullscreen()
+                        isWatchPlayerExpanded = false
+                        currentTab = StreamPureTab.SETTINGS
+                    }
+                )
             }
         }
 

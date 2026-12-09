@@ -77,6 +77,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -149,6 +150,21 @@ fun WatchPlayerScreen(
         }
     }
 
+    // Preserve the exact same live YouTube WebView instance across Normal, Fullscreen, and PiP transitions
+    val sharedYouTubePlayer = remember(activeStream.youtubeVideoId) {
+        movableContentOf<Modifier, Boolean, Boolean, Int> { surfaceModifier, fullMode, showOverlay, reload ->
+            YouTubePlayerSurface(
+                videoId = activeStream.youtubeVideoId,
+                reloadToken = reload,
+                thumbnailUrl = activeStream.thumbnailUrl,
+                isFullscreen = fullMode,
+                showChromeOverlay = showOverlay,
+                onToggleFullscreen = onToggleFullscreen,
+                modifier = surfaceModifier
+            )
+        }
+    }
+
     BackHandler {
         if (isFullscreen) {
             onToggleFullscreen()
@@ -166,13 +182,11 @@ fun WatchPlayerScreen(
             contentAlignment = Alignment.Center
         ) {
             when {
-                activeStream.isYouTube -> YouTubePlayerSurface(
-                    videoId = activeStream.youtubeVideoId,
-                    thumbnailUrl = activeStream.thumbnailUrl,
-                    isFullscreen = false,
-                    showChromeOverlay = false,
-                    onToggleFullscreen = {},
-                    modifier = Modifier.fillMaxSize()
+                activeStream.isYouTube -> sharedYouTubePlayer(
+                    Modifier.fillMaxSize(),
+                    false,
+                    false,
+                    ytReloadToken
                 )
                 playback.isAudioMode -> StreamArtworkImage(
                     stream = activeStream,
@@ -193,13 +207,11 @@ fun WatchPlayerScreen(
                 .background(Color.Black)
         ) {
             if (activeStream.isYouTube) {
-                YouTubePlayerSurface(
-                    videoId = activeStream.youtubeVideoId,
-                    thumbnailUrl = activeStream.thumbnailUrl,
-                    isFullscreen = true,
-                    showChromeOverlay = true,
-                    onToggleFullscreen = onToggleFullscreen,
-                    modifier = Modifier.fillMaxSize()
+                sharedYouTubePlayer(
+                    Modifier.fillMaxSize(),
+                    true,
+                    true,
+                    ytReloadToken
                 )
             } else {
                 TheaterPlayerStage(
@@ -250,16 +262,13 @@ fun WatchPlayerScreen(
                             onEnterPip = onEnterPip,
                             onToggleFullscreen = onToggleFullscreen
                         )
-                        YouTubePlayerSurface(
-                            videoId = activeStream.youtubeVideoId,
-                            reloadToken = ytReloadToken,
-                            thumbnailUrl = activeStream.thumbnailUrl,
-                            isFullscreen = false,
-                            showChromeOverlay = false,
-                            onToggleFullscreen = onToggleFullscreen,
-                            modifier = Modifier
+                        sharedYouTubePlayer(
+                            Modifier
                                 .fillMaxWidth()
-                                .aspectRatio(16f / 9f)
+                                .aspectRatio(16f / 9f),
+                            false,
+                            false,
+                            ytReloadToken
                         )
                     } else {
                         TheaterPlayerStage(
@@ -335,16 +344,13 @@ fun WatchPlayerScreen(
                         onEnterPip = onEnterPip,
                         onToggleFullscreen = onToggleFullscreen
                     )
-                    YouTubePlayerSurface(
-                        videoId = activeStream.youtubeVideoId,
-                        reloadToken = ytReloadToken,
-                        thumbnailUrl = activeStream.thumbnailUrl,
-                        isFullscreen = false,
-                        showChromeOverlay = false,
-                        onToggleFullscreen = onToggleFullscreen,
-                        modifier = Modifier
+                    sharedYouTubePlayer(
+                        Modifier
                             .fillMaxWidth()
-                            .aspectRatio(16f / 9f)
+                            .aspectRatio(16f / 9f),
+                        false,
+                        false,
+                        ytReloadToken
                     )
                 } else {
                     TheaterPlayerStage(
@@ -1142,7 +1148,13 @@ private fun StreamInfoAndActions(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (!stream.isYouTube && uiState.settings.backgroundPlayback) {
+                if (stream.isYouTube) {
+                    Text(
+                        text = "Swipe Home for floating Picture-in-Picture • Use Ad-Free Audio tab for screen-off background music",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                } else if (uiState.settings.backgroundPlayback) {
                     Text(
                         text = "Background audio enabled • Lock screen & notification media controls active",
                         style = MaterialTheme.typography.labelSmall,
